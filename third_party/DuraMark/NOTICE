@@ -1,0 +1,4 @@
+DuraMark upstream: https://github.com/DuraMark/DuraMark
+The Python modules in this directory were taken from the paper's experiment snapshot.
+The snapshot includes project-specific changes to modulo-4 synthesis and duration
+extraction. The upstream Apache License 2.0 is included in LICENSE.

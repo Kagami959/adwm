@@ -1,0 +1,39 @@
+# ============================================================
+# 固定版本依赖(经过实际验证可运行的组合)
+# 注意版本坑:
+#   - numpy 必须 1.x (torch 2.3.1 与 numpy 2.x 二进制不兼容)
+#   - huggingface-hub 0.24.3 (diffusers 0.27.2 需要已移除的 cached_download)
+#   - transformers 4.46.3 (兼容 hub 0.24)
+#   - torch/torchaudio 由 setup.sh 单独从 CUDA 源安装, 不在此列
+# ============================================================
+numpy==1.26.4
+cn2an>=0.5.0
+conformer==0.3.2
+diffusers==0.27.2
+gdown>=5.1.0
+grpcio>=1.57.0
+huggingface-hub==0.24.3
+hydra-core>=1.3.0
+HyperPyYAML>=1.2.0
+inflect>=7.3.0
+librosa>=0.10.0
+matplotlib>=3.7.0
+modelscope>=1.15.0
+networkx>=3.1
+numba>=0.58.0
+omegaconf>=2.3.0
+onnx>=1.16.0
+onnxruntime-gpu>=1.18.0
+protobuf>=4.25
+pydantic>=2.7.0
+regex
+rich>=13.7.0
+scikit-learn>=1.0
+scipy>=1.10
+soundfile>=0.12.0
+wget>=3.2
+lightning>=2.0
+openai-whisper>=20231117
+
+# DuraMark flow-matching implementation
+matcha-tts>=0.1.0

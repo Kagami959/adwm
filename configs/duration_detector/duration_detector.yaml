@@ -1,0 +1,70 @@
+sample_rate: 22050
+
+detector: !new:duramark.detector.model.DurationDetector
+    speech_encoder_input_size: 512
+    text_encoder_input_size: 512
+    speech_feat_dim: 80
+    input_size: 1024
+    text_token_size: 21128
+    max_text_length: 512
+    text_encoder: !new:duramark.tts.transformer.encoder.ConformerEncoder
+        output_size: 512
+        attention_heads: 8
+        linear_units: 2048
+        num_blocks: 4
+        dropout_rate: 0.1
+        positional_dropout_rate: 0.1
+        attention_dropout_rate: 0.1
+        normalize_before: True
+        input_layer: 'linear'
+        pos_enc_layer_type: 'rel_pos_espnet'
+        selfattention_layer_type: 'rel_selfattn'
+        input_size: 512
+        use_cnn_module: False
+        macaron_style: False
+    speech_encoder: !new:duramark.tts.transformer.encoder.ConformerEncoder
+        output_size: 512
+        attention_heads: 8
+        linear_units: 2048
+        num_blocks: 4
+        dropout_rate: 0.1
+        positional_dropout_rate: 0.1
+        attention_dropout_rate: 0.1
+        normalize_before: True
+        input_layer: 'linear'
+        pos_enc_layer_type: 'rel_pos_espnet'
+        selfattention_layer_type: 'rel_selfattn'
+        input_size: 512
+        use_cnn_module: False
+        macaron_style: False
+    aligner: !new:duramark.detector.aligner.Aligner
+        input_size: 1024
+        max_text_length: 512
+        dropout_rate: 0.1
+        encoder: !new:duramark.tts.transformer.encoder.ConformerEncoder
+            output_size: 1024
+            attention_heads: 16
+            linear_units: 4096
+            num_blocks: 8
+            dropout_rate: 0.1
+            positional_dropout_rate: 0.1
+            attention_dropout_rate: 0.1
+            normalize_before: True
+            input_layer: 'linear'
+            pos_enc_layer_type: 'rel_pos_espnet'
+            selfattention_layer_type: 'rel_selfattn'
+            input_size: 1024
+            use_cnn_module: False
+            macaron_style: False
+    length_normalized_loss: True
+    lsm_weight: 0
+
+feat_extractor: !name:matcha.utils.audio.mel_spectrogram
+    n_fft: 1024
+    num_mels: 80
+    sampling_rate: !ref <sample_rate>
+    hop_size: 256
+    win_size: 1024
+    fmin: 0
+    fmax: 8000
+    center: False
