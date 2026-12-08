@@ -1,11 +1,8 @@
-# ============================================================
-# 固定版本依赖(经过实际验证可运行的组合)
-# 注意版本坑:
-#   - numpy 必须 1.x (torch 2.3.1 与 numpy 2.x 二进制不兼容)
-#   - huggingface-hub 0.24.3 (diffusers 0.27.2 需要已移除的 cached_download)
-#   - transformers 4.46.3 (兼容 hub 0.24)
-#   - torch/torchaudio 由 setup.sh 单独从 CUDA 源安装, 不在此列
-# ============================================================
+# Dependency versions recorded for the original experiments.
+# PyTorch 2.3.1 requires NumPy 1.x in this environment.
+# Diffusers 0.27.2 uses cached_download from Hugging Face Hub 0.24.3.
+# Transformers 4.46.3 is compatible with that Hub version.
+# Install matching versions of PyTorch and torchaudio separately for your CUDA environment.
 numpy==1.26.4
 cn2an>=0.5.0
 conformer==0.3.2
