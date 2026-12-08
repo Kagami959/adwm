@@ -11,6 +11,8 @@ Truth never enters. Feature definitions follow the protocol E04 §9.2.
 """
 import argparse
 import json
+from contextlib import ExitStack
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
@@ -90,7 +92,7 @@ def res_feats(model, audio_path, device):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rows", required=True)
-    ap.add_argument("--outdur", required=True)
+    ap.add_argument("--outdur", default="", help="Duration features JSONL (omit for acoustic-only extraction)")
     ap.add_argument("--res_detector", default="")
     ap.add_argument("--outres", default="")
     ap.add_argument("--device", default="cuda:0")
@@ -101,31 +103,39 @@ def main():
 
     if bool(args.outres) != bool(args.res_detector):
         ap.error("--outres and --res_detector must be supplied together")
-    ev = load_duration_evaluator(args.device)
+    if not args.outdur and not args.outres:
+        ap.error("at least one of --outdur and --outres is required")
+    if len({Path(p).resolve() for p in (args.rows, args.outdur, args.outres) if p}) != 1 + bool(args.outdur) + bool(args.outres):
+        ap.error("input and output paths must differ")
+    if not rows:
+        ap.error("empty rows manifest")
+    ev = load_duration_evaluator(args.device) if args.outdur else None
     model = load_res_model(args.res_detector, args.device) if args.res_detector else None
 
-    with open(args.outdur, "w", encoding="utf-8") as fd:
-        fr = open(args.outres, "w", encoding="utf-8") if args.outres else None
+    with ExitStack() as stack:
+        fd = stack.enter_context(open(args.outdur, "w", encoding="utf-8")) if args.outdur else None
+        fr = stack.enter_context(open(args.outres, "w", encoding="utf-8")) if args.outres else None
         n_dur_fail = 0
         n_res_fail = 0
         for i, r in enumerate(rows, 1):
             sid = r["sample_id"]
             audio = r["audio"]
-            outd = {"sample_id": sid, "audio": audio, "dur": None, "dur_fail": None}
-            if r.get("transcript"):
-                try:
-                    durs = ev.infer_soft_durations(audio, r["transcript"])
-                    if durs:
-                        outd["dur"] = dur_feats(durs)
-                    else:
-                        outd["dur_fail"] = "no_durations"
+            if fd is not None:
+                outd = {"sample_id": sid, "audio": audio, "dur": None, "dur_fail": None}
+                if r.get("transcript"):
+                    try:
+                        durs = ev.infer_soft_durations(audio, r["transcript"])
+                        if durs:
+                            outd["dur"] = dur_feats(durs)
+                        else:
+                            outd["dur_fail"] = "no_durations"
+                            n_dur_fail += 1
+                    except Exception as e:
+                        outd["dur_fail"] = f"ERR:{e}"
                         n_dur_fail += 1
-                except Exception as e:
-                    outd["dur_fail"] = f"ERR:{e}"
-                    n_dur_fail += 1
-            else:
-                outd["dur_fail"] = "no_transcript"
-            fd.write(json.dumps(outd, ensure_ascii=False) + "\n")
+                else:
+                    outd["dur_fail"] = "no_transcript"
+                fd.write(json.dumps(outd, ensure_ascii=False) + "\n")
             if fr is not None:
                 outr = {"sample_id": sid, "audio": audio, "res": None, "res_fail": None}
                 try:
@@ -137,8 +147,6 @@ def main():
                 fr.write(json.dumps(outr, ensure_ascii=False) + "\n")
             if i % 50 == 0:
                 print(f"[feat {i}/{len(rows)}]", flush=True)
-        if fr:
-            fr.close()
         print(f"EXTRACT_DONE dur_fail={n_dur_fail} res_fail={n_res_fail}")
 
 

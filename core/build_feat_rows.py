@@ -7,15 +7,13 @@ for every manifest_plan row of (split, carrier, attack-subset) whose final audio
 file exists. transcript = normalized source text (known-transcript task).
 Writes one jsonl per requested (split, carrier).
 Usage: build_feat_rows.py --plan manifest_plan.jsonl --text_dir texts
-       --split calibration --carriers duration,residual,dual --attacks clean,cosyvoice,freevc
+       --audio-root /path/to/audio --split calibration --carriers duration,residual,dual --attacks clean,cosyvoice,freevc
        --outdir rows
 """
 import argparse
 import json
 import os
 
-EXP = "/root/autodl-tmp/exp20260907"
-AUDIO = f"{EXP}/audio"
 SCP = {"train": "old_train.scp", "calibration": "new_cal_pos.scp",
        "cal_neg": "new_cal_neg.scp", "test": "new_test_pos.scp",
        "test_neg": "new_test_neg.scp", "regression": "new_dev.scp"}
@@ -25,6 +23,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", required=True)
     ap.add_argument("--text_dir", required=True)
+    ap.add_argument("--audio-root", required=True, help="Directory containing split/carrier/attack audio")
     ap.add_argument("--split", required=True)
     ap.add_argument("--carriers", required=True)
     ap.add_argument("--attacks", default="clean,cosyvoice,freevc,maskgct")
@@ -48,7 +47,7 @@ def main():
             if r["split"] != args.split or r["carrier"] not in wanted_carriers \
                     or r["attack"] not in wanted_atks:
                 continue
-            p = os.path.join(AUDIO, args.split, r["carrier"], r["attack"],
+            p = os.path.join(os.path.abspath(args.audio_root), args.split, r["carrier"], r["attack"],
                              r["sample_id"] + ".wav")
             if not os.path.exists(p):
                 continue

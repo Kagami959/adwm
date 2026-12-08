@@ -4,14 +4,28 @@
 
 Covers: E0.1 E0.2 E0.3 E0.4 E0.5 E0.7 E0.8 E0.9 E1.3 E1.5 E4.1 E4.3 E4.4
 """
-import csv, json, os, collections, math
+import argparse, csv, json, collections, math
+from pathlib import Path
 import numpy as np
 
-EXP = '/root/autodl-tmp/exp20260907'
-FEAT = f'{EXP}/features'
-RES = '/root/autodl-tmp/selfvc_test/results'
-OUT = f'{RES}/wf/E0'
-os.makedirs(OUT, exist_ok=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--features-dir", type=Path, required=True,
+                    help="Directory containing the original p1a/ and p1a_v2/ layouts")
+parser.add_argument("--payload-meta", type=Path, required=True,
+                    help="CSV with host and P columns (test ground truth)")
+parser.add_argument("--out-dir", type=Path, required=True)
+args = parser.parse_args()
+FEAT, OUT = args.features_dir, args.out_dir
+files = [args.payload_meta]
+for tag in ("dual", "residual", "duration", "neg_none"):
+    files.append(FEAT / "p1a" / f"test_{tag}_dur.jsonl")
+for seed in (0, 1, 2):
+    for tag in ("test_dual_res", "test_residual_res", "test_neg_res_dualdet", "cal_neg_res_dualdet"):
+        files.append(FEAT / "p1a_v2" / f"{tag}_s{seed}.jsonl")
+missing = [str(path) for path in files if not path.is_file()]
+if missing:
+    parser.error("missing input files:\n  " + "\n  ".join(missing))
+OUT.mkdir(parents=True, exist_ok=True)
 
 CONDS = ['clean', 'cosyvoice', 'freevc', 'maskgct']
 SEEDS = [0, 1, 2]
@@ -29,9 +43,14 @@ def P(*a):
 
 
 meta = {}
-with open(f'{RES}/sota_v2/voicemark/wm/meta.csv', encoding='utf-8') as f:
+with open(args.payload_meta, encoding='utf-8') as f:
     for row in csv.DictReader(f):
-        meta[row['host']] = row['P']
+        host, payload = row['host'], row['P']
+        if not host or host in meta or len(payload) != 8 or set(payload) - {"0", "1"}:
+            parser.error(f"invalid or duplicate payload entry for host {host!r}")
+        meta[host] = payload
+if len(meta) != 200:
+    parser.error(f"E0 expects the original 200 test hosts; got {len(meta)}")
 GT = {h: [int(c) for c in p] for h, p in meta.items()}
 
 
@@ -53,19 +72,25 @@ def parse_sid(sid):
 
 def load_res(fp):
     out = {}
-    for line in open(fp, encoding='utf-8'):
+    for line in Path(fp).read_text(encoding='utf-8').splitlines():
         d = json.loads(line)
         h, cfg, c = parse_sid(d['sample_id'])
-        out.setdefault((cfg, c), {})[h] = d['res']
+        group = out.setdefault((cfg, c), {})
+        if h in group or not isinstance(d.get("res"), dict):
+            parser.error(f"{fp}: duplicate host or missing acoustic features for {d['sample_id']!r}")
+        group[h] = d["res"]
     return out
 
 
 def load_dur(fp):
     out = {}
-    for line in open(fp, encoding='utf-8'):
+    for line in Path(fp).read_text(encoding='utf-8').splitlines():
         d = json.loads(line)
         h, cfg, c = parse_sid(d['sample_id'])
-        out.setdefault((cfg, c), {})[h] = (d.get('dur'), d.get('dur_fail'))
+        group = out.setdefault((cfg, c), {})
+        if h in group:
+            parser.error(f"{fp}: duplicate features for {d['sample_id']!r}")
+        group[h] = (d.get("dur"), d.get("dur_fail"))
     return out
 
 
@@ -119,16 +144,29 @@ dur_resonly = load_dur(f'{FEAT}/p1a/test_residual_dur.jsonl')
 dur_duron = load_dur(f'{FEAT}/p1a/test_duration_dur.jsonl')
 dur_neg = load_dur(f'{FEAT}/p1a/test_neg_none_dur.jsonl')
 P('hosts with ground-truth payload:', len(GT))
+for cond in CONDS:
+    for source, tag in ((dur_dual, "dual"), (dur_resonly, "residual"), (dur_duron, "duration")):
+        if set(source.get((tag, cond), {})) != set(GT):
+            parser.error(f"expected all 200 test hosts for {tag} duration features in {cond}")
+    for seed in SEEDS:
+        for source, tag in ((res_dual, "dual"), (res_resonly, "residual")):
+            if set(source[seed].get((tag, cond), {})) != set(GT):
+                parser.error(f"expected all 200 test hosts for {tag} acoustic seed {seed} in {cond}")
+        if not res_neg[seed].get(("none", cond)):
+            parser.error(f"missing test negatives for seed {seed} in {cond}")
+if not any(row[0] and len(row[0].get("d_i", [])) >= L
+           for group in dur_neg.values() for row in group.values()):
+    parser.error("no decodable negative-duration features; E4.4 needs these inputs")
 
 # =========================================================== E0.1 BASELINES
 P('\n' + '=' * 74)
 P('E0.1  BASELINE TABLE (from existing logs, 200 common tst hosts)')
 P('=' * 74)
-P('source A: /root/autodl-tmp/selfvc_test/results/sota_v2_master.log')
+P('Archived reference A: sota_v2_master.log (table values embedded below, not recomputed)')
 P('          -> NATIVE exact-message recovery (each method, own message length)')
-P('source B: /root/autodl-tmp/selfvc_test/results/bitacc_all.log')
+P('Archived reference B: bitacc_all.log')
 P('          -> unified 8-payload-bit ACC + 16-bit ACC + FAR')
-P('source C: /root/autodl-tmp/selfvc_test/results/bitacc2.log  (DuraMark 8-bit ACC)')
+P('Archived reference C: bitacc2.log (DuraMark 8-bit ACC)')
 
 BASE = {
     'WavMark':   {'native_emr': [100.0, 0.0, 0.0, 0.0],
@@ -354,7 +392,10 @@ P('E4.1  CALIBRATION PARTITION IS DEVELOPMENT DATA')
 P('=' * 74)
 cal_neg = []
 for s in SEEDS:
-    for (cfg, c), d in load_res(f'{FEAT}/p1a_v2/cal_neg_res_dualdet_s{s}.jsonl').items():
+    groups = load_res(f'{FEAT}/p1a_v2/cal_neg_res_dualdet_s{s}.jsonl')
+    if not groups:
+        parser.error(f"missing calibration negative features for seed {s}")
+    for d in groups.values():
         cal_neg += [float(r.get('presence', 0.0)) for r in d.values()]
 cal_neg = np.asarray(cal_neg)
 P(f'  calibration negatives n={len(cal_neg)} mean={cal_neg.mean():.4f} '
@@ -383,6 +424,8 @@ for c in CONDS:
             continue
         cds.append(cD); a30 += cD > 0.30; a120 += cD > 1.20
     n = len(cds)
+    if not n:
+        parser.error(f'no decodable positive duration features in {c}; E4.4 cannot be computed')
     P(f'{c:12s}{n:6d}{np.median(cds):10.4f}{100*a30/n:10.2f}%{100*a120/n:10.2f}%')
     J['dur_gate'][c] = {'n': n, 'cD_median': float(np.median(cds)),
                         'acc030_pct': 100 * a30 / n, 'acc120_pct': 100 * a120 / n}
