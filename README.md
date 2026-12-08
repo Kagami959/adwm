@@ -1,36 +1,38 @@
 # Speech Watermark Recovery under Unknown Regeneration Paths
 
-ADWM 在音节时长与声学残差中写入同一个 8 位载荷。接收端对声学候选做 CRC-8 和水印存在性检查，再尝试时长候选。论文演示音频见 [项目页面](https://kagami959.github.io/adwm/)。
+Acoustic–Duration Watermarking (ADWM) embeds the same eight-bit payload in two speech representations, one based on syllable duration and the other on neural codec residuals. These properties can survive different forms of speech regeneration. The receiver first checks the acoustic candidate using a checksum and a learned watermark-presence score. If those checks fail, it attempts to recover the payload from syllable timing. The receiver can abstain when neither candidate meets its acceptance criteria. [Audio examples](https://kagami959.github.io/adwm/).
 
-## 关键代码
+## Implementation
 
-| 环节 | 入口 | 实现 |
+| Component | Entry points | Role |
 | --- | --- | --- |
-| 时长嵌入 | [core/duramark_noref_embed.py](core/duramark_noref_embed.py) | 调用 DuraMark 合成语音。按音节循环写 8 位载荷，在时长 token 采样前筛去不满足 `duration % 4 == 2 * bit` 的候选。掩码位于 [llm.py](third_party/DuraMark/duramark/tts/llm/llm.py)。 |
-| 声学嵌入 | [core/serial_embed.py](core/serial_embed.py) | 把载荷拼为 `CRC8(P) + P`，以 4 个 4 位组调用 VoiceMark。RVQ 第一层保留，水印更新作用于后续层。 |
-| 候选提取 | [core/extract_features.py](core/extract_features.py) | 声学端预测四组消息和帧级存在分数，对 logits 逐帧取 sigmoid 后求均值。时长端用中文转写对齐音节，计算时长到两组模 4 帧数的距离差。 |
-| 两阶段训练 | [core/train_detector.py](core/train_detector.py) · [core/train_detector_presence.py](core/train_detector_presence.py) | 先训练消息分类，再联合训练消息与存在性。负样本只参与存在性损失。联合微调的默认值为 `lambda_pres=0.5` 和 `neg_prob=0.5`。 |
-| 接收端 | [core/receiver.py](core/receiver.py) · [core/recover.py](core/recover.py) | 声学候选须通过 CRC 且 presence 严格大于 0.73。时长回退要求至少 8 个音节，按位置累加极性分数，且平均绝对极性严格大于 0.30。两路均未通过时返回 `abstain`。 |
-| 论文评测 | [experiments/e0_analysis.py](experiments/e0_analysis.py) · [experiments/wf_train_ablate.py](experiments/wf_train_ablate.py) | 保留候选选择对照、分支和误接受分析，以及冻结部分检测器参数的消融训练。 |
+| Duration embedding | [duramark_noref_embed.py](core/duramark_noref_embed.py) and [llm.py](third_party/DuraMark/duramark/tts/llm/llm.py) | DuraMark cycles through the eight payload bits as it synthesizes successive syllables. Before sampling each duration token, it masks tokens whose frame count does not satisfy `duration % 4 == 2 * bit`. |
+| Acoustic embedding | [serial_embed.py](core/serial_embed.py) | The embedder prepends an eight-bit CRC to the payload and passes the resulting four groups of four bits to VoiceMark. It preserves the first layer of the residual vector quantizer (RVQ) and applies watermark updates to the subsequent layers. |
+| Candidate extraction | [extract_features.py](core/extract_features.py) | The acoustic detector predicts the four message groups. It applies a sigmoid to each frame-level presence logit, then averages the resulting scores. The duration detector uses the Mandarin transcript to estimate syllable durations and scores each estimate by its relative distance to the two sets of valid frame counts. |
+| Detector training | [train_detector.py](core/train_detector.py) and [train_detector_presence.py](core/train_detector_presence.py) | The first stage trains the detector to decode the message. The second stage jointly trains message decoding and watermark-presence estimation. Unwatermarked recordings contribute only to the presence loss. In the joint stage, the default presence-loss weight is `lambda_pres=0.5` and the default probability of including a negative example in an update is `neg_prob=0.5` when negative examples are available. |
+| Payload recovery | [receiver.py](core/receiver.py) and [recover.py](core/recover.py) | The receiver accepts the acoustic candidate if the CRC matches and the presence score exceeds 0.73. Otherwise, it uses the duration candidate if extraction covers all eight payload positions and the mean absolute duration score exceeds 0.30. It sums the syllable scores assigned to each bit position to decode that bit. If neither branch passes, it abstains. |
+| Evaluation | [e0_analysis.py](experiments/e0_analysis.py) and [wf_train_ablate.py](experiments/wf_train_ablate.py) | These scripts compare candidate selection rules, analyze recovery and false acceptance by branch, and support training ablations that freeze selected detector parameters. |
 
-## 环境和模型
+## Environment and model assets
 
-主要入口按 Linux/CUDA 整理。安装同版本的 PyTorch 和 torchaudio，以及 FFmpeg 和 [requirements.txt](requirements.txt) 中的依赖。原快照记录的核心训练组合使用 PyTorch 2.3.1、NumPy 1.26.4，生成式模型评测需要各上游项目对应的环境。
+The main entry points target Linux with CUDA. The training environment recorded in the experiment snapshot used PyTorch 2.3.1 and NumPy 1.26.4. Install matching versions of PyTorch and torchaudio, FFmpeg, and the dependencies listed in [requirements.txt](requirements.txt). The speech regeneration experiments also require the environments specified by their upstream implementations.
 
-- 将官方 [VoiceMark 源码和权重](https://huggingface.co/spaces/haiyunli/VoiceMark/tree/main) 放到 `assets/VoiceMark/`，或设置绝对路径 `ADWM_VOICEMARK_DIR`。目录需包含 `infer.py`、`models.py`、`voicemark.pth`，以及 VoiceMark 所需的 SpeechTokenizer 配置和权重。
-- 将 [DuraMark](https://github.com/DuraMark/DuraMark) 的时长 TTS 权重 `llm.pt`、`flow.pt`、`hift.pt`、`spk_embeddings.pt` 以及前端使用的 `campplus.onnx`、`speech_tokenizer_v1.onnx` 放到 `assets/models/tts/`。将 `duration_detector.pt` 放到 `assets/models/duration_detector/`，并将 [configs](configs) 中对应的 YAML 放到各自目录。可用 `ADWM_TTS_DIR` 和 `ADWM_DURATION_DIR` 指定位置。
-- 用 `--res-detector` 指定本实验联合微调的检测器 state dict。若已有旧实验文件，原目录为 `exp20260907/checkpoints/dets_pres/`。该权重也可通过上表两阶段训练复建。第一阶段默认从官方 VoiceMark 初始化，第二阶段用第一阶段的检测器作为 `--init_detector`。训练清单是 JSON 数组，每项包含 `audio` 与 8 位 `P`，建议使用音频绝对路径。第二阶段另用 `--neg_dir` 指定未标记 WAV 的目录。
-- 批量特征提取接受含 `sample_id`、`audio`、`transcript` 的 JSONL，载荷真值只在评测阶段读取。论文快照的再生成和评测脚本仍使用原 Linux 实验目录布局，需要按实际文件位置配置路径。论文指标的复现还依赖相应的训练、验证和测试语料及清单。
+- **Acoustic models.** Place the official VoiceMark source and weights in `assets/VoiceMark/`, or set `ADWM_VOICEMARK_DIR` to the absolute path of that directory. It must contain `infer.py`, `models.py`, `voicemark.pth`, and the SpeechTokenizer configuration and checkpoint expected by VoiceMark. [VoiceMark source and model files](https://huggingface.co/spaces/haiyunli/VoiceMark/tree/main).
+- **Duration models.** Place `llm.pt`, `flow.pt`, `hift.pt`, `spk_embeddings.pt`, `campplus.onnx`, and `speech_tokenizer_v1.onnx` in `assets/models/tts/`. Place `duration_detector.pt` in `assets/models/duration_detector/`. Copy each YAML configuration into its corresponding model directory. Set `ADWM_TTS_DIR` and `ADWM_DURATION_DIR` to use other locations. [DuraMark](https://github.com/DuraMark/DuraMark) · [Model configurations](configs).
+- **Fine-tuned acoustic detector.** Pass the jointly fine-tuned detector state dictionary to `--res-detector`. The original experiments stored these checkpoints in `exp20260907/checkpoints/dets_pres/`. To train a detector, initialize the first stage with the official VoiceMark weights, then pass the resulting detector checkpoint to the second stage using `--init_detector`. The training manifest is a JSON array with an `audio` path and an eight-bit `P` string for each item. Use absolute audio paths. For the second stage, supply the directory of unwatermarked WAV files with `--neg_dir`.
+- **Batch evaluation.** Feature extraction accepts a JSONL manifest with `sample_id`, `audio`, and `transcript` fields. Evaluation reads the reference payload after feature extraction. The regeneration and evaluation scripts retain the paths used in the original Linux experiments. Update those paths and supply the corresponding training, validation, and test data and manifests to reproduce the reported results.
 
-## 单条音频恢复
+## Recover a payload from one recording
+
+Use a text file containing the Mandarin transcript of the recording.
 
 ```bash
-python core/recover.py --audio input.wav --transcript '音频对应的转写' \
+python core/recover.py --audio input.wav --transcript "$(cat transcript.txt)" \
   --res-detector /path/to/det_dual_seed0_up3200.pt --device cuda:0
 ```
 
-输出 JSON 中的 `payload` 是 8 位字符串或 `null`，`branch` 是 `acoustic`、`duration` 或 `abstain`。缺少转写时，声学候选仍可独立接受。
+The command returns a JSON object. The `payload` field holds an eight-bit string on acceptance or `null` on abstention. The `branch` field records the outcome as `acoustic`, `duration`, or `abstain`. You can omit the transcript to use acoustic recovery alone. Establishing source attribution requires a separate mechanism that links the recovered payload to a registered source.
 
-## 代码来源
+## Code provenance
 
-项目脚本来自论文 v7 的实验备份。仓库包含带 mod-4 改动的 DuraMark 实验版本，许可见 [DuraMark LICENSE](third_party/DuraMark/LICENSE)。VoiceMark、SpeechTokenizer 和论文评测用的 CosyVoice、F5-TTS、FreeVC、Amphion/MaskGCT 来自相应上游。码本、模型检查点和语音语料通过各自来源获取。这里的接收端返回载荷及选择分支，来源归因仍依赖外部的身份与注册机制。
+The project scripts are based on the v7 experiment snapshot. The repository includes the DuraMark implementation used in those experiments, with changes for modulo-4 duration coding and duration extraction. VoiceMark, SpeechTokenizer, CosyVoice, F5-TTS, FreeVC, and Amphion/MaskGCT are available from their respective upstream projects. Obtain model assets and speech datasets from their original sources. [DuraMark license](third_party/DuraMark/LICENSE).
